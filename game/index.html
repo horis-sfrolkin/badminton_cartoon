@@ -1,0 +1,975 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Собери букет — игра к 8 Марта</title>
+<meta name="claude:search" content="Собери букет — короткая мультяшная игра про бадминтон к 8 Марта. Пять раундов одним пальцем: подача в солнце, мощный смэш по тучкам, мягкая подставка, игра в паре и приземление волана в корт. За каждый удачный удар в букет добавляется волан-тюльпан, в конце — букет и поздравление. Яркая рисованная аркада для телефона с музыкой.">
+<style>
+html,body{margin:0;height:100%;background:#221B4B;overflow:hidden;overscroll-behavior:none}
+body{display:flex;align-items:center;justify-content:center}
+canvas{display:block;width:min(100vw,calc(100vh*9/16));width:min(100vw,calc(100dvh*9/16));height:auto;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+</style>
+</head>
+<body>
+<canvas id="c" width="1080" height="1920" aria-label="Игра Собери букет: касайтесь и ведите пальцем по экрану"></canvas>
+<script>
+"use strict";
+// Игра "Собери букет" к 8 Марта. Рисуется на холсте 1080x1920 теми же функциями, что и мультик (cartoon/anim.html).
+// Управление: касание и ведение пальцем (на компьютере — мышь, пробел и стрелки, M — звук).
+const W = 1080, H = 1920;
+const cv = document.getElementById("c"), g = cv.getContext("2d");
+
+const PINK = "#FF5C8A", CORAL = "#FF8A6B", YEL = "#FFD23F", MINT = "#2EC4B6", VIO = "#7B5CFF",
+      NAVY = "#221B4B", CREAM = "#FFF6E5", GREEN = "#3CCB8E", LILAC = "#B79CFF", RED = "#FF4D5E";
+const FT = "Futura, 'Arial Black', sans-serif", FC = "'Chalkboard SE', 'Comic Sans MS', sans-serif";
+const PI = Math.PI;
+
+const cl = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const pr = (t, a, b) => cl((t - a) / (b - a));
+const eo = t => 1 - Math.pow(1 - t, 3);
+const ei = t => t * t * t;
+const eio = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+const back = t => { const c = 1.9; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
+const pulse = (t, a, d) => { const p = pr(t, a, a + d); return p <= 0 || p >= 1 ? 0 : Math.sin(p * PI); };
+function rng(seed) { let s = (seed * 48271 + 11) % 2147483647; s = (s * 16807) % 2147483647; s = (s * 16807) % 2147483647; return () => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; }; }
+const bez = (p0, p1, p2, t) => [(1 - t) * (1 - t) * p0[0] + 2 * (1 - t) * t * p1[0] + t * t * p2[0],
+                                (1 - t) * (1 - t) * p0[1] + 2 * (1 - t) * t * p1[1] + t * t * p2[1]];
+const bezAng = (p0, p1, p2, t) => Math.atan2(2 * (1 - t) * (p1[1] - p0[1]) + 2 * t * (p2[1] - p1[1]),
+                                             2 * (1 - t) * (p1[0] - p0[0]) + 2 * t * (p2[0] - p1[0]));
+
+// ----------------------------- примитивы -----------------------------------
+function outline(lw = 5) { g.strokeStyle = NAVY; g.lineWidth = lw; g.lineJoin = "round"; g.lineCap = "round"; g.stroke(); }
+function circ(x, y, r, fill, lw = 5) { g.beginPath(); g.arc(x, y, Math.max(0, r), 0, 7); g.fillStyle = fill; g.fill(); if (lw) outline(lw); }
+function ell(x, y, rx, ry, fill, lw = 5, rot = 0) { g.beginPath(); g.ellipse(x, y, rx, ry, rot, 0, 7); g.fillStyle = fill; g.fill(); if (lw) outline(lw); }
+function limb(pts, w, col, ol = 9) {
+  g.lineCap = "round"; g.lineJoin = "round";
+  g.beginPath(); g.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) g.lineTo(pts[i][0], pts[i][1]);
+  if (ol) { g.strokeStyle = NAVY; g.lineWidth = w + ol; g.stroke(); }
+  g.strokeStyle = col; g.lineWidth = w; g.stroke();
+}
+function rrect(x, y, w, h, r, fill, lw = 5) { g.beginPath(); g.roundRect(x, y, w, h, r); g.fillStyle = fill; g.fill(); if (lw) outline(lw); }
+function vgrad(c1, c2, y0 = 0, y1 = H) { const gr = g.createLinearGradient(0, y0, 0, y1); gr.addColorStop(0, c1); gr.addColorStop(1, c2); g.fillStyle = gr; g.fillRect(0, 0, W, H); }
+
+function sunburst(cx, cy, c1, c2, rot, n = 14) {
+  g.fillStyle = c1; g.fillRect(0, 0, W, H);
+  g.fillStyle = c2;
+  for (let i = 0; i < n; i++) {
+    const a = rot + i * 2 * PI / n, b = a + PI / n;
+    g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + 2600 * Math.cos(a), cy + 2600 * Math.sin(a));
+    g.lineTo(cx + 2600 * Math.cos(b), cy + 2600 * Math.sin(b)); g.closePath(); g.fill();
+  }
+}
+
+function shuttle(x, y, ang, s = 1, band = PINK, skirt = "#fff") {
+  g.save(); g.translate(x, y); g.rotate(ang); g.scale(s, s);
+  g.beginPath(); g.moveTo(-6, -13); g.lineTo(-72, -40); g.quadraticCurveTo(-84, 0, -72, 40); g.lineTo(-6, 13); g.closePath();
+  g.fillStyle = skirt; g.fill(); outline(4.5);
+  g.lineWidth = 2.5;
+  for (const k of [-.55, -.18, .18, .55]) { g.beginPath(); g.moveTo(-8, 13 * k); g.lineTo(-76, 40 * k); g.stroke(); }
+  g.beginPath(); g.moveTo(-42, -27); g.quadraticCurveTo(-49, 0, -42, 27); g.stroke();
+  g.beginPath(); g.arc(0, 0, 17, -PI / 2, PI / 2); g.lineTo(-8, 17); g.lineTo(-8, -17); g.closePath();
+  g.fillStyle = "#fff"; g.fill(); outline(4.5);
+  g.beginPath(); g.rect(-10, -17, 8, 34); g.fillStyle = band; g.fill(); outline(4);
+  g.restore();
+}
+function topShuttle(x, y, s) { // вид сверху: юбочка-кружок
+  g.save(); g.translate(x, y); g.scale(s, s);
+  circ(0, 0, 40, "#fff", 4.5);
+  g.lineWidth = 2.5;
+  for (let i = 0; i < 12; i++) { const a = i * PI / 6; g.beginPath(); g.moveTo(14 * Math.cos(a), 14 * Math.sin(a)); g.lineTo(40 * Math.cos(a), 40 * Math.sin(a)); g.stroke(); }
+  circ(0, 0, 15, PINK, 4);
+  g.restore();
+}
+function racket(x, y, ang, s = 1, col = VIO) {
+  g.save(); g.translate(x, y); g.rotate(ang); g.scale(s, s);
+  limb([[0, 0], [125, 0]], 7, "#fff", 7);
+  limb([[-4, 0], [52, 0]], 13, col, 8);
+  g.save(); g.beginPath(); g.ellipse(180, 0, 60, 46, 0, 0, 7); g.fillStyle = "rgba(255,255,255,.4)"; g.fill(); g.clip();
+  g.strokeStyle = "rgba(34,27,75,.35)"; g.lineWidth = 2;
+  for (let i = -60; i <= 60; i += 15) { g.beginPath(); g.moveTo(180 + i, -50); g.lineTo(180 + i, 50); g.stroke(); }
+  for (let i = -45; i <= 45; i += 15) { g.beginPath(); g.moveTo(115, i); g.lineTo(245, i); g.stroke(); }
+  g.restore();
+  g.beginPath(); g.ellipse(180, 0, 60, 46, 0, 0, 7); g.strokeStyle = NAVY; g.lineWidth = 17; g.stroke();
+  g.strokeStyle = col; g.lineWidth = 8; g.stroke();
+  g.restore();
+}
+function heart(x, y, s, col, rot = 0, lw = 5) {
+  g.save(); g.translate(x, y); g.rotate(rot); g.scale(s, s);
+  g.beginPath(); g.moveTo(0, 30); g.bezierCurveTo(-55, -10, -30, -50, 0, -22); g.bezierCurveTo(30, -50, 55, -10, 0, 30); g.closePath();
+  g.fillStyle = col; g.fill(); if (lw) outline(lw / s);
+  g.restore();
+}
+function star(x, y, r, n, inner, col, rot = 0, lw = 5) {
+  g.beginPath();
+  for (let i = 0; i < n * 2; i++) {
+    const a = rot + i * PI / n, rr = i % 2 ? r * inner : r;
+    g[i ? "lineTo" : "moveTo"](x + rr * Math.cos(a), y + rr * Math.sin(a));
+  }
+  g.closePath(); g.fillStyle = col; g.fill(); if (lw) outline(lw);
+}
+function sparkle(x, y, r, col = "#fff") { if (r > 0.5) star(x, y, r, 4, 0.28, col, 0, 0); }
+function flower(x, y, r, col, bloom = 1, rot = 0) {
+  if (bloom > 0.01) for (let i = 0; i < 6; i++) { const a = rot + i * PI / 3; circ(x + r * .8 * bloom * Math.cos(a), y + r * .8 * bloom * Math.sin(a), r * .56 * bloom, col, 4.5); }
+  circ(x, y, r * .62, bloom > .5 ? YEL : col, 4.5);
+}
+function cloud(x, y, s, col, lw = 5) {
+  const b = [[-90, 10, 48], [-40, -22, 60], [30, -30, 68], [92, 6, 50], [0, 22, 62], [50, 26, 50], [-52, 26, 46]];
+  g.fillStyle = NAVY; if (lw) for (const [dx, dy, r] of b) { g.beginPath(); g.arc(x + dx * s, y + dy * s, r * s + lw, 0, 7); g.fill(); }
+  g.fillStyle = col; for (const [dx, dy, r] of b) { g.beginPath(); g.arc(x + dx * s, y + dy * s, r * s, 0, 7); g.fill(); }
+}
+function plus(x, y, s, col, rot = 0) {
+  g.save(); g.translate(x, y); g.rotate(rot); g.scale(s, s);
+  g.beginPath(); g.roundRect(-34, -11, 68, 22, 8); g.roundRect(-11, -34, 22, 68, 8);
+  g.strokeStyle = NAVY; g.lineWidth = 12; g.lineJoin = "round"; g.stroke(); g.fillStyle = col; g.fill();
+  g.restore();
+}
+const CONF = (() => { const r = rng(42), a = []; for (let i = 0; i < 70; i++) a.push({ x: r() * W, y: r() * (H + 200), v: 140 + r() * 200, sz: 14 + r() * 20, c: [PINK, YEL, MINT, VIO, "#fff", CORAL][i % 6], w: 1 + r() * 2, ph: r() * 7, kind: i % 5 }); return a; })();
+function confetti(t, n = 70, alpha = 1) {
+  g.save(); g.globalAlpha = alpha;
+  for (let i = 0; i < n; i++) {
+    const p = CONF[i], y = (p.y + p.v * t) % (H + 200) - 100, x = p.x + 45 * Math.sin(t * p.w + p.ph);
+    g.save(); g.translate(x, y); g.rotate(t * p.w * 1.7 + p.ph);
+    if (p.kind === 0) heart(0, 0, p.sz / 34, p.c, 0, 0);
+    else if (p.kind === 1) { g.beginPath(); g.arc(0, 0, p.sz * .4, 0, 7); g.fillStyle = p.c; g.fill(); }
+    else { g.scale(1, Math.cos(t * p.w * 3 + p.ph)); g.fillStyle = p.c; g.fillRect(-p.sz / 2, -p.sz / 4, p.sz, p.sz / 2); }
+    g.restore();
+  }
+  g.restore();
+}
+function burst(x, y, p, r, col = "#fff", n = 10) { // разлетающиеся лучики, p 0..1
+  if (p <= 0 || p >= 1) return;
+  g.save(); g.globalAlpha = 1 - p; g.strokeStyle = col; g.lineWidth = 9 * (1 - p) + 2; g.lineCap = "round";
+  for (let i = 0; i < n; i++) {
+    const a = i * 2 * PI / n + 0.3, r0 = r * (0.35 + 0.65 * eo(p)), r1 = r * (0.6 + 0.75 * eo(p));
+    g.beginPath(); g.moveTo(x + r0 * Math.cos(a), y + r0 * Math.sin(a)); g.lineTo(x + r1 * Math.cos(a), y + r1 * Math.sin(a)); g.stroke();
+  }
+  g.restore();
+}
+
+// титры: строки выскакивают по очереди
+function titles(lines, u, t0, yTop) {
+  let y = yTop;
+  lines.forEach((L, i) => {
+    const size = L.size, p = pr(u, t0 + i * 0.13, t0 + i * 0.13 + 0.38);
+    y += size * 0.62;
+    if (p > 0) {
+      g.save(); g.translate(W / 2, y);
+      const sc = back(p); g.scale(sc, sc); g.rotate((1 - p) * -0.08);
+      g.globalAlpha = cl(p * 3);
+      g.font = `bold ${size}px ${L.key ? FT : FC}`; g.textAlign = "center"; g.textBaseline = "middle";
+      const wdt = g.measureText(L.s).width; if (wdt > 1000) g.scale(1000 / wdt, 1000 / wdt);
+      g.lineJoin = "round"; g.strokeStyle = NAVY; g.lineWidth = size * 0.21;
+      g.strokeText(L.s, 0, size * 0.07); g.strokeText(L.s, 0, 0);
+      g.fillStyle = L.col || "#fff"; g.fillText(L.s, 0, 0);
+      g.restore();
+    }
+    y += size * 0.62;
+  });
+}
+
+// ----------------------------- персонаж (вид сбоку) ------------------------
+const HIPY = -160, TORSO = 105;
+const sm = (u, a, b) => eio(pr(u, a, b));
+const spring = p => p <= 0 ? 0 : 1 - Math.exp(-5.5 * p) * Math.cos(9 * p);
+const blinkAt = u => ((u * 0.45 + 0.13) % 1) > 0.955;
+
+function hose(a, k, b, w, col, ol = 9) { // мягко изогнутая конечность через сустав k
+  const c = [2 * k[0] - (a[0] + b[0]) / 2, 2 * k[1] - (a[1] + b[1]) / 2];
+  g.lineCap = "round"; g.beginPath(); g.moveTo(a[0], a[1]); g.quadraticCurveTo(c[0], c[1], b[0], b[1]);
+  if (ol) { g.strokeStyle = NAVY; g.lineWidth = w + ol; g.stroke(); }
+  g.strokeStyle = col; g.lineWidth = w; g.stroke();
+  return c;
+}
+function blobChain(pts, r0, r1, col) { // "хвост" из кружков вдоль кривой
+  const n = 30, P = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n, m = 1 - t, k0 = m * m * m, k1 = 3 * m * m * t, k2 = 3 * m * t * t, k3 = t * t * t;
+    P.push([k0 * pts[0][0] + k1 * pts[1][0] + k2 * pts[2][0] + k3 * pts[3][0], k0 * pts[0][1] + k1 * pts[1][1] + k2 * pts[2][1] + k3 * pts[3][1], lerp(r0, r1, t)]);
+  }
+  g.fillStyle = NAVY; for (const p of P) { g.beginPath(); g.arc(p[0], p[1], p[2] + 4.5, 0, 7); g.fill(); }
+  g.fillStyle = col; for (const p of P) { g.beginPath(); g.arc(p[0], p[1], p[2], 0, 7); g.fill(); }
+}
+function pose(o) {
+  const s = o.s, d = o.dir || 1, sq = o.sq || 1, hip = [o.hip ? o.hip[0] : 0, HIPY + (o.hip ? o.hip[1] : 0)], lean = o.lean || 0;
+  const c = Math.cos(lean), sn = Math.sin(lean);
+  const S = [hip[0] + (TORSO - (o.breath || 0)) * sn, hip[1] - (TORSO - (o.breath || 0)) * c];
+  const hl = lean + (o.head || 0), HD = [S[0] + 6 * Math.cos(hl) + 84 * Math.sin(hl), S[1] + 6 * Math.sin(hl) - 84 * Math.cos(hl)];
+  const E = [S[0] + 58 * Math.cos(o.a1), S[1] + 58 * Math.sin(o.a1)], Hn = [E[0] + 56 * Math.cos(o.a2), E[1] + 56 * Math.sin(o.a2)];
+  const RH = [Hn[0] + 144 * Math.cos(o.rk), Hn[1] + 144 * Math.sin(o.rk)];
+  const E2 = [S[0] + 58 * Math.cos(o.b1), S[1] + 58 * Math.sin(o.b1)], H2 = [E2[0] + 56 * Math.cos(o.b2), E2[1] + 56 * Math.sin(o.b2)];
+  const kx = s * d / Math.sqrt(sq), ky = s * sq, w = p => [o.x + p[0] * kx, o.y + p[1] * ky];
+  return { hip, lean, hl, S, HD, E, Hn, RH, E2, H2, w, RHw: w(RH), H2w: w(H2), HDw: w(HD), hipW: w(hip) };
+}
+function legIK(h, f) {
+  const l = 80, dx = f[0] - h[0], dy = f[1] - h[1], dd = Math.min(159.5, Math.hypot(dx, dy) || 1);
+  const a = Math.acos(cl(dd / (2 * l), -1, 1)), base = Math.atan2(dy, dx);
+  return [h[0] + l * Math.cos(base - a), h[1] + l * Math.sin(base - a)];
+}
+function legDraw(h, f, fa, o, col) {
+  const an = [f[0] - 2, f[1] - 12], k = legIK(h, an), c = hose(h, k, an, 23, col);
+  limb([bez(h, c, an, 0.76), bez(h, c, an, 0.89), an], 23, "#fff");
+  g.save(); g.translate(f[0], f[1]); g.rotate(fa || 0);
+  g.beginPath(); g.moveTo(-22, -4); g.quadraticCurveTo(-24, -32, -2, -31); g.lineTo(8, -30); g.quadraticCurveTo(36, -22, 42, -4); g.closePath();
+  g.fillStyle = o.shoe; g.fill(); outline(4.5);
+  rrect(-24, -8, 68, 13, 6, "#fff", 4.5);
+  g.beginPath(); g.moveTo(6, -27); g.lineTo(13, -13); g.moveTo(16, -25); g.lineTo(23, -12); g.strokeStyle = "#fff"; g.lineWidth = 4; g.lineCap = "round"; g.stroke();
+  g.restore();
+}
+function girl(o, L) {
+  L = L || { p: [[0, 0], [0, 0], [0, 0]], sk: 0, fl: 0 };
+  const P = pose(o), sq = o.sq || 1;
+  if (o.ground != null) { const hh = 1 - 0.45 * cl((o.ground - o.y) / 260); ell(o.x + 8, o.ground + 6, 80 * o.s * hh, 15 * o.s * hh, "rgba(34,27,75,.16)", 0); }
+  g.save(); g.translate(o.x, o.y); g.scale(o.s * (o.dir || 1) / Math.sqrt(sq), o.s * sq);
+  const hip = P.hip, f1 = o.f1 || [-24, 0], f2 = o.f2 || [28, 0];
+  legDraw([hip[0] - 11, hip[1]], f1, o.fa1, o, o.skin2);
+  hose(P.S, P.E2, P.H2, 19, o.skin2); circ(P.H2[0], P.H2[1], 13, o.skin2, 4.5);
+  legDraw([hip[0] + 11, hip[1]], f2, o.fa2, o, o.skin);
+  // корпус: юбка с инерцией, топ
+  g.save(); g.translate(hip[0], hip[1]); g.rotate(P.lean);
+  const sh = -TORSO + (o.breath || 0), hem = 50 - L.fl * 0.5, xl = -62 - L.fl * 0.6 + L.sk, xr = 62 + L.fl * 0.6 + L.sk;
+  g.beginPath(); g.moveTo(-27, -24); g.lineTo(27, -24); g.lineTo(xr, hem);
+  for (let i = 1; i <= 4; i++) g.quadraticCurveTo(lerp(xr, xl, (i - 0.5) / 4), hem + 13, lerp(xr, xl, i / 4), hem);
+  g.closePath(); g.fillStyle = o.skirt; g.fill(); outline(5);
+  g.strokeStyle = "rgba(34,27,75,.28)"; g.lineWidth = 3;
+  for (let i = 1; i <= 3; i++) { g.beginPath(); g.moveTo(lerp(27, -27, i / 4), -20); g.lineTo(lerp(xr, xl, i / 4), hem - 2); g.stroke(); }
+  limb([[3, sh + 8], [5, sh - 30]], 20, o.skin);
+  g.beginPath(); g.moveTo(-32, sh + 10); g.quadraticCurveTo(-34, sh - 4, -18, sh - 4); g.lineTo(20, sh - 4); g.quadraticCurveTo(36, sh - 4, 34, sh + 12);
+  g.quadraticCurveTo(40, sh + 52, 29, -18); g.quadraticCurveTo(0, -10, -29, -18); g.quadraticCurveTo(-40, sh + 52, -32, sh + 10); g.closePath();
+  g.fillStyle = o.dress; g.fill(); outline(5);
+  g.strokeStyle = "#fff"; g.lineCap = "round"; g.lineWidth = 6; g.beginPath(); g.moveTo(-26, -27); g.quadraticCurveTo(0, -20, 26, -27); g.stroke();
+  g.lineWidth = 5; g.beginPath(); g.moveTo(-9, sh - 1); g.quadraticCurveTo(5, sh + 14, 18, sh - 1); g.stroke();
+  heart(14, sh + 46, 0.34, "#fff", 0, 0);
+  g.restore();
+  // голова
+  g.save(); g.translate(P.HD[0], P.HD[1]); g.rotate(P.hl);
+  const r0 = [-42, -20];
+  if (o.style === "pony") blobChain([r0, [r0[0] - 36 + L.p[0][0], r0[1] + 2 + L.p[0][1]], [r0[0] - 66 + L.p[1][0], r0[1] + 50 + L.p[1][1]], [r0[0] - 60 + L.p[2][0], r0[1] + 112 + L.p[2][1]]], 22, 9, o.hair);
+  else if (o.style === "bob") ell(-22 + L.p[0][0] * 0.5, 16 + L.p[0][1] * 0.3, 52 + L.fl * 0.2, 56, o.hair, 5, 0.25 + L.p[1][0] * 0.006); // каре
+  else circ(-46 + L.p[0][0] * 0.5, -42 + L.p[0][1] * 0.5, 28, o.hair);
+  circ(0, 0, 54, o.skin);
+  g.save(); g.beginPath(); g.arc(0, 0, 54, 0, 7); g.clip();
+  ell(4, 22, 13, 8, "rgba(255,92,138,.42)", 0); ell(48, 20, 11, 8, "rgba(255,92,138,.42)", 0);
+  circ(-46, -20, 56, o.hair, 0); circ(14, -72, 44, o.hair, 0);
+  g.restore();
+  g.beginPath(); g.arc(0, 0, 54, 0, 7); outline(5);
+  circ(-9, 9, 9, o.skin, 4.5);
+  if (o.style === "pony") circ(r0[0] - 4, r0[1], 11, o.tie, 4.5);
+  if (o.style === "bob") { g.beginPath(); g.arc(0, 0, 50, -2.75, -0.95); g.lineCap = "round"; g.strokeStyle = NAVY; g.lineWidth = 17; g.stroke(); g.strokeStyle = o.tie; g.lineWidth = 9; g.stroke(); } // повязка
+  const lx = o.look ? o.look[0] : 0, ly = o.look ? o.look[1] : 0;
+  g.strokeStyle = NAVY; g.lineCap = "round"; g.lineWidth = 5;
+  for (const x of [18, 41]) {
+    if (o.mood === "happy") { g.beginPath(); g.arc(x, 7, 8, PI * 1.15, PI * 1.85); g.stroke(); }
+    else if (o.blink) { g.beginPath(); g.moveTo(x - 7, 3); g.lineTo(x + 7, 3); g.stroke(); }
+    else { ell(x + lx, 2 + ly, 6, 8.5, NAVY, 0); circ(x + lx + 2, -1 + ly, 2.4, "#fff", 0); g.strokeStyle = NAVY; g.lineWidth = 5; }
+  }
+  if (o.mood === "happy") { g.beginPath(); g.arc(30, 20, 11, 0, PI); g.closePath(); g.fillStyle = "#C8324F"; g.fill(); outline(4); }
+  else if (o.mood === "focus") { g.lineWidth = 4.5; g.beginPath(); g.moveTo(9, -15); g.lineTo(24, -11); g.moveTo(36, -11); g.lineTo(49, -15); g.stroke(); circ(31, 23, 5, NAVY, 0); }
+  else { g.lineWidth = 4.5; g.beginPath(); g.arc(30, 15, 10, 0.15 * PI, 0.85 * PI); g.stroke(); }
+  g.restore();
+  // ближняя рука с ракеткой
+  racket(P.Hn[0], P.Hn[1], o.rk, 0.8, o.rc || VIO);
+  const ca = hose(P.S, P.E, P.Hn, 19, o.skin);
+  limb([bez(P.S, ca, P.Hn, 0.8), bez(P.S, ca, P.Hn, 0.9)], 19, o.tie, 0);
+  circ(P.S[0], P.S[1], 16, o.dress, 4.5);
+  circ(P.Hn[0], P.Hn[1], 13, o.skin, 4.5);
+  g.restore();
+  return P;
+}
+// рисует персонажа в момент u и добавляет инерцию хвосту и юбке (по позам из недавнего прошлого)
+function drawHero(fn, u) {
+  const o = fn(u), P = pose(o), k = (o.dir || 1) / o.s;
+  const lag = (dt, gain, m) => { const q = pose(fn(u - dt)); return [cl((q.HDw[0] - P.HDw[0]) * k * gain, -m, m), cl((q.HDw[1] - P.HDw[1]) / o.s * gain, -m, m)]; };
+  const wob = 7 * Math.sin(u * 2.6);
+  const l1 = lag(0.07, 0.4, 16), l2 = lag(0.14, 0.6, 38), l3 = lag(0.22, 0.8, 62);
+  const hp = pose(fn(u - 0.1)).hipW;
+  return girl(o, {
+    p: [l1, [l2[0] + wob * 0.6, l2[1]], [l3[0] + wob, l3[1]]],
+    sk: cl((hp[0] - P.hipW[0]) * k * 0.7, -24, 24) + 3 * Math.sin(u * 2.2),
+    fl: cl((P.hipW[1] - hp[1]) / o.s * 0.6, -8, 30),
+  });
+}
+function topPerson(x, y, o) { // вид сверху, смотрит вверх
+  ell(x + 16, y + 26, 150, 78, "rgba(34,27,75,.16)", 0);
+  const q = o.sq || 0, st = Math.sin(o.step || 0), wv = o.wave || 0, hd = [62, -22];
+  g.save(); g.translate(x, y); g.rotate(o.rot || 0); g.scale(2.1 * (1 + q), 2.1 * (1 - q));
+  for (const [fx, sg] of [[-24, 1], [24, -1]]) rrect(fx - 12, sg * st * 24 - 22, 24, 44, 11, o.shoe || "#fff", 4.5);
+  hose([-52, 2], [-76, -14 + wv * 6], [-70 + wv * 8, -44 + wv * 10], 17, o.skin); circ(-70 + wv * 8, -44 + wv * 10, 11, o.skin, 4.5);
+  racket(hd[0], hd[1], o.rk, 0.8, o.rc);
+  hose([52, 2], [74, -4], hd, 17, o.skin); circ(hd[0], hd[1], 11, o.skin, 4.5);
+  ell(0, 0, 62, 30, o.col);
+  g.strokeStyle = "#fff"; g.lineWidth = 5; g.lineCap = "round";
+  g.beginPath(); g.moveTo(-50, -6); g.lineTo(-38, 14); g.moveTo(50, -6); g.lineTo(38, 14); g.stroke();
+  if (o.kind === "f") {
+    const lg = o.lag || 0;
+    blobChain([[0, 20], [lg * 0.3, 44], [lg * 0.8, 66], [lg * 1.3, 92]], 15, 7, o.hair);
+    circ(0, -4, 32, o.hair); circ(0, 26, 8, o.tie || YEL, 4);
+    g.beginPath(); g.moveTo(0, -34); g.quadraticCurveTo(7, -10, 0, 16); g.strokeStyle = "rgba(255,255,255,.22)"; g.lineWidth = 4; g.stroke();
+  } else {
+    circ(0, -2, 31, o.hair);
+    g.beginPath(); g.ellipse(0, -20, 27, 24, 0, PI, 2 * PI); g.closePath(); g.fillStyle = o.cap; g.fill(); outline(4.5);
+    circ(0, -2, 26, o.cap, 4.5); circ(0, -2, 5, "#fff", 3);
+  }
+  g.restore();
+}
+
+// ----------------------------- сцены и герои из мультика -------------------
+function sceneIntro(u) {
+  sunburst(540, 730, "#FF5C8A", "#FF7BA0", u * 0.25);
+  confetti(u + 3, 46);
+  // восьмерка из двух ракеточных ободов
+  const hoop = (cy, r, p) => {
+    if (p <= 0) return;
+    g.save(); g.translate(540, cy); const s = back(p); g.scale(s, s);
+    g.save(); g.beginPath(); g.arc(0, 0, r, 0, 7); g.fillStyle = "rgba(255,255,255,.28)"; g.fill(); g.clip();
+    g.strokeStyle = "rgba(255,255,255,.75)"; g.lineWidth = 3;
+    for (let i = -r; i <= r; i += 26) { g.beginPath(); g.moveTo(i, -r); g.lineTo(i, r); g.moveTo(-r, i); g.lineTo(r, i); g.stroke(); }
+    g.restore();
+    g.beginPath(); g.arc(0, 0, r, 0, 7); g.strokeStyle = NAVY; g.lineWidth = 62; g.stroke(); g.strokeStyle = YEL; g.lineWidth = 44; g.stroke();
+    g.beginPath(); g.arc(0, 0, r + 12, -2.3, -1.2); g.strokeStyle = "rgba(255,255,255,.7)"; g.lineWidth = 9; g.lineCap = "round"; g.stroke();
+    g.restore();
+  };
+  const wob = 1 + 0.02 * Math.sin(u * 6);
+  g.save(); g.translate(540, 730); g.scale(wob, 2 - wob); g.translate(-540, -730);
+  hoop(880, 178, pr(u, 0.1, 0.55));
+  hoop(545, 142, pr(u, 0.28, 0.72));
+  g.restore();
+  // воланы летают восьмеркой вокруг
+  const fa = pr(u, 0.8, 1.2);
+  if (fa > 0) for (const ph of [0, PI]) {
+    const f = u * 2.4 + ph, x = 540 + 330 * Math.sin(2 * f), y = 720 + 470 * Math.sin(f);
+    const ang = Math.atan2(470 * Math.cos(f), 660 * Math.cos(2 * f));
+    g.save(); g.globalAlpha = fa;
+    for (let k = 1; k <= 7; k++) { const fk = f - k * 0.07; circ(540 + 330 * Math.sin(2 * fk), 720 + 470 * Math.sin(fk), 9 - k, "#fff", 0); }
+    shuttle(x, y, ang, 1.15 * fa, ph ? VIO : MINT);
+    g.restore();
+  }
+  titles([{ s: "МАРТА", size: 210, key: 1 }], u, 0.55, 1110);
+  titles([{ s: "СОБЕРИ БУКЕТ", size: 112, key: 1, col: YEL }], u, 1.5, 1400);
+  for (let i = 0; i < 6; i++) { const r = rng(i + 5), x = 80 + r() * 920, y = 150 + r() * 1500; sparkle(x, y, 26 * pulse((u + r() * 2) % 1.6, 0, 0.9)); }
+}
+
+const HERO = { skin: "#F8CFAE", skin2: "#EBB893", hair: "#6B3A2A", dress: PINK, skirt: "#fff", style: "pony", rc: VIO, shoe: PINK, tie: YEL };
+
+function serveHero(u) {
+  const G = 1700;
+  const wu = sm(u, 0.7, 1.15), sw = sm(u, 1.15, 1.45), ft = spring(u - 1.45), rel = sm(u, 1.3, 1.7), cel = sm(u, 2.5, 2.95);
+  const hp = (u - 2.5) * 5.2, hop = cel * Math.sin(hp) ** 2, watch = sm(u, 1.4, 1.8) * (1 - cel);
+  return Object.assign({}, HERO, {
+    x: 290, y: G - 64 * hop, ground: G, s: 1.9,
+    a1: lerp(lerp(2.2 + 0.35 * wu, 0.25, sw) - 0.4 * ft, -2.15 + 0.12 * Math.sin(u * 6), cel),
+    a2: lerp(lerp(1.9 + 0.3 * wu, -0.5, sw) - 0.45 * ft, -1.7 + 0.18 * Math.sin(u * 6 + 0.5), cel),
+    rk: lerp(lerp(2.4 + 0.3 * wu, -0.9, sw) - 0.4 * ft, -1.45 + 0.3 * Math.sin(u * 6 + 1), cel),
+    b1: lerp(lerp(0.4 + 0.04 * Math.sin(u * 3), 1.25, rel), -0.5 + 0.2 * Math.sin(u * 6 + 2), cel),
+    b2: lerp(lerp(-0.1 + 0.05 * Math.sin(u * 3), 1.45, rel), -0.95 + 0.25 * Math.sin(u * 6 + 2.5), cel),
+    lean: -0.09 * wu * (1 - sw) + 0.15 * sw * (1 - 0.7 * sm(u, 1.6, 2.3)) - 0.05 * cel + 0.015 * Math.sin(u * 2.4),
+    head: -0.22 * watch - 0.1 * cel + 0.03 * Math.sin(u * 1.7), look: [3, -4 * watch],
+    hip: [-14 * wu * (1 - sw) + 16 * sw * (1 - cel) + 5 * Math.sin(u * 1.3) * (1 - sw), 16 * wu * (1 - sw) + 5 * sw * (1 - cel) + 12 * cel * Math.cos(hp) ** 2],
+    f1: [-28, 0], f2: [30 + 14 * sw * (1 - cel), 0], fa1: 0.5 * hop, fa2: 0.35 * hop,
+    sq: 1 + 0.06 * cel * (Math.sin(hp) ** 2 - 0.5), breath: 2.5 * Math.sin(u * 2.4),
+    mood: cel > 0.3 ? "happy" : "smile", blink: blinkAt(u),
+  });
+}
+
+function floor(y, c1, c2) { g.fillStyle = c1; g.fillRect(0, y, W, H - y); g.fillStyle = c2; g.fillRect(0, y, W, 14); g.fillStyle = NAVY; g.fillRect(0, y - 3, W, 5); g.fillStyle = "rgba(255,255,255,.55)"; g.fillRect(0, y + 110, W, 12); }
+function netSide(x, y, h, sway = 0) {
+  const tx = x + sway;
+  g.beginPath(); g.moveTo(tx - 13, y - h); g.lineTo(tx + 13, y - h); g.lineTo(x + sway * 0.5 + 13, y - h * 0.5); g.lineTo(x + sway * 0.5 - 13, y - h * 0.5); g.closePath(); g.fillStyle = "rgba(255,255,255,.55)"; g.fill();
+  g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x, y - h * 0.5, tx, y - h);
+  g.lineCap = "round"; g.strokeStyle = NAVY; g.lineWidth = 20; g.stroke(); g.strokeStyle = "#fff"; g.lineWidth = 12; g.stroke();
+  circ(tx, y - h, 13, YEL, 5);
+}
+
+const TROUBLES = [{ s: "СТРЕСС", d: 250 }, { s: "ПРОБКИ", d: 430 }, { s: "ДЕДЛАЙНЫ", d: 610 }]; // ближе, чем в мультике, чтобы тучки целиком помещались в кадр
+function smashHero(u) {
+  const G = 1640, jp = pr(u, 0.72, 1.62), jump = 4 * jp * (1 - jp);
+  const p = sm(u, 0.3, 0.95), ws = sm(u, 1.05, 1.3), rl = sm(u, 1.5, 2.0), cel = sm(u, 2.15, 2.6);
+  const hp = (u - 2.15) * 5.2, hop = cel * Math.sin(hp) ** 2;
+  const crouch = 46 * sm(u, 0.3, 0.62) * (1 - sm(u, 0.66, 0.82)) + 36 * pulse(u, 1.6, 0.5);
+  const chain = (v0, v1, v2, v3, v4) => lerp(lerp(lerp(lerp(v0, v1, p), v2, ws), v3, rl), v4, cel);
+  return Object.assign({}, HERO, {
+    x: 270, y: G - 230 * jump - 64 * hop, ground: G, s: 1.8,
+    skin: "#E9B48C", skin2: "#D9A078", hair: "#E0672B", style: "bob", dress: YEL, skirt: MINT, shoe: "#fff", tie: "#fff", rc: PINK,
+    a1: chain(1.2, -2.0, 0.55, 1.1, -2.15 + 0.12 * Math.sin(u * 6)),
+    a2: chain(0.7, -1.45, 0.95, 0.75, -1.7 + 0.18 * Math.sin(u * 6 + 0.5)),
+    rk: chain(0.3, -2.75, 1.15, 0.45, -1.45 + 0.3 * Math.sin(u * 6 + 1)),
+    b1: chain(1.9, -0.7, 1.1, 1.8, -0.5 + 0.2 * Math.sin(u * 6 + 2)),
+    b2: chain(1.6, -1.0, 1.5, 1.5, -0.95 + 0.25 * Math.sin(u * 6 + 2.5)),
+    lean: lerp(lerp(-0.2 * sm(u, 0.6, 1.0), 0.32, ws), 0, rl) + 0.015 * Math.sin(u * 2.4),
+    head: -0.28 * p * (1 - ws) - 0.08 * cel, look: [2, -5 * p * (1 - ws)],
+    hip: [4 * Math.sin(u * 1.3) * (1 - p), crouch + 12 * cel * Math.cos(hp) ** 2],
+    f1: [-26 - 30 * jump, -64 * jump], f2: [30 + 14 * jump, -14 * jump], fa1: 0.9 * jump + 0.5 * hop, fa2: 0.35 * jump + 0.35 * hop,
+    sq: 1 + 0.09 * pulse(u, 0.72, 0.28) - 0.09 * pulse(u, 1.6, 0.32) + 0.06 * cel * (Math.sin(hp) ** 2 - 0.5), breath: 2.5 * Math.sin(u * 2.4),
+    mood: u > 1.3 ? "happy" : "focus", blink: blinkAt(u),
+  });
+}
+
+function sceneFinal(u) {
+  sunburst(540, 1120, "#FF6F91", "#FF8FA9", u * 0.22, 16);
+  confetti(u + 1, 70);
+  const heads = [[230, 1130, -0.55, CORAL], [850, 1130, 0.55, "#fff"], [370, 960, -0.3, YEL], [710, 960, 0.3, LILAC], [540, 880, 0, PINK]];
+  g.save(); g.translate(540, 1560); g.rotate(0.03 * Math.sin(u * 2.2)); g.translate(-540, -1560);
+  const tie = [540, 1500];
+  heads.forEach((h, i) => { // стебли
+    const p = eo(pr(u, 0.1 + i * 0.08, 0.7 + i * 0.08)); if (p <= 0) return;
+    const c = [lerp(540, h[0], 0.35), 1300], base = [540 - (h[0] - 540) * 0.22, 1760];
+    g.beginPath(); g.moveTo(base[0], base[1]); g.lineTo(tie[0], tie[1]);
+    const n = 20; for (let j = 1; j <= n * p; j++) { const q = bez(tie, c, [h[0], h[1]], j / n); g.lineTo(q[0], q[1]); }
+    g.lineCap = "round"; g.lineJoin = "round"; g.strokeStyle = NAVY; g.lineWidth = 23; g.stroke(); g.strokeStyle = "#27A566"; g.lineWidth = 14; g.stroke();
+  });
+  const lp = back(pr(u, 0.5, 1.0));
+  if (lp > 0) { ell(430, 1330, 110 * lp, 36 * lp, GREEN, 5, 0.9); ell(650, 1330, 110 * lp, 36 * lp, GREEN, 5, -0.9); ell(540, 1250, 34 * lp, 100 * lp, "#58D9A0", 5, 0); }
+  heads.forEach((h, i) => { // воланы-тюльпаны
+    const p = back(pr(u, 0.6 + i * 0.1, 1.05 + i * 0.1)); if (p <= 0) return;
+    shuttle(h[0], h[1], PI / 2 + h[2] + 0.06 * Math.sin(u * 3 + i), 2.25 * p, "#27A566", h[3]);
+  });
+  const bp = back(pr(u, 0.9, 1.3));
+  if (bp > 0) { // бант
+    g.save(); g.translate(tie[0], tie[1]); g.scale(bp, bp);
+    limb([[-10, 10], [-60, 120]], 24, PINK, 10); limb([[10, 10], [70, 110]], 24, PINK, 10);
+    ell(-62, -6, 62, 36, PINK, 5, 0.35); ell(62, -6, 62, 36, PINK, 5, -0.35); circ(0, 0, 28, "#FF86A6", 5);
+    g.restore();
+  }
+  g.restore();
+  for (let i = 0; i < 9; i++) { const r = rng(i + 50), x = 70 + r() * 940, y = 620 + r() * 1150; sparkle(x, y, 30 * pulse((u + r() * 2) % 1.5, 0, 0.9)); }
+  for (let i = 0; i < 6; i++) { const p = ((u * 0.33 + i / 6) % 1), x = 110 + i * 172; heart(x + 30 * Math.sin(u * 2 + i), 1850 - p * 1300, 0.9 * Math.sin(p * PI), i % 2 ? "#fff" : YEL, 0.3 * Math.sin(u * 3 + i), 4); }
+  titles([{ s: "С 8 Марта,", size: 168, key: 1, col: YEL }, { s: "наши чемпионки!", size: 108, key: 1 }], u, 0.45, 150);
+}
+
+// ============================ ИГРА "СОБЕРИ БУКЕТ" ============================
+// Пять раундов по сценам мультика. За каждый удачный удар в букет добавляется волан-тюльпан.
+// Проиграть нельзя: после промаха попытка повторяется и становится чуть легче.
+
+const COLS = [CORAL, YEL, LILAC, "#fff", PINK];            // цвета тюльпанов по раундам
+const slotPos = i => [540 + (i - 2) * 150, 96];
+const midi = m => 440 * Math.pow(2, (m - 69) / 12);
+let T = 0;                                                   // игровое время, с
+
+// ------------------------------- звук ---------------------------------------
+const music = new Audio("music.mp3"); music.loop = true; music.volume = 0.55;
+let AC = null, muted = false;
+function audioOn() {
+  try { if (!AC) AC = new (window.AudioContext || window.webkitAudioContext)(); if (AC.state === "suspended") AC.resume(); } catch (e) { AC = null; }
+  if (!muted && music.paused) { const p = music.play(); if (p && p.catch) p.catch(() => {}); }
+}
+function setMuted(m) { muted = m; if (m) music.pause(); else audioOn(); }
+document.addEventListener("visibilitychange", () => { if (document.hidden) music.pause(); else if (!muted && AC) audioOn(); });
+function beep(f, dur, vol, type = "sine", f2 = 0, delay = 0) {
+  if (!AC || muted) return;
+  try {
+    const o = AC.createOscillator(), a = AC.createGain(), t = AC.currentTime + delay;
+    o.type = type; o.frequency.setValueAtTime(f, t); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + dur);
+    a.gain.setValueAtTime(vol, t); a.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(a); a.connect(AC.destination); o.start(t); o.stop(t + dur + 0.03);
+  } catch (e) {}
+}
+function hiss(dur, vol) {
+  if (!AC || muted) return;
+  try {
+    const n = Math.floor(AC.sampleRate * dur), b = AC.createBuffer(1, n, AC.sampleRate), d = b.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / n * 5);
+    const s = AC.createBufferSource(), a = AC.createGain(); s.buffer = b; a.gain.value = vol; s.connect(a); a.connect(AC.destination); s.start();
+  } catch (e) {}
+}
+const SFX = {
+  pok(v = 1) { hiss(0.06, 0.35 * v); beep(520, 0.09, 0.25 * v); },
+  pop(f = 600, v = 1) { beep(f, 0.12, 0.22 * v, "sine", f * 2.2); },
+  ding(m = 91) { beep(midi(m), 0.8, 0.14); beep(midi(m + 7), 0.8, 0.11, "sine", 0, 0.07); },
+  miss() { beep(330, 0.28, 0.16, "triangle", 160); },
+  win() { [84, 88, 91, 96].forEach((m, i) => beep(midi(m), 0.5, 0.13, "sine", 0, i * 0.09)); },
+  whoosh() { hiss(0.35, 0.12); },
+};
+
+// ------------------------------- состояние ----------------------------------
+const G = { mode: "title", ri: 0, t0: 0, got: [0, 0, 0, 0, 0], winT: null, toast: "", toastT: -9, wipe: null, wipeN: 0 };
+function go(mode, ri = 0) { G.mode = mode; G.t0 = T; G.winT = null; G.toastT = -9; if (mode === "play") { G.ri = ri; ROUNDS[ri].init(); } }
+function wipeTo(fn) { if (G.wipe) return; G.wipe = { t0: T, fn, done: false, k: G.wipeN++ % 6 }; SFX.whoosh(); }
+function win() { if (G.winT != null) return; G.winT = T; G.got[G.ri] = 1; SFX.win(); }
+function miss(msg) { G.toast = msg || "Ещё разок!"; G.toastT = T; SFX.miss(); }
+function next() { const ri = G.ri; wipeTo(() => ri < ROUNDS.length - 1 ? go("play", ri + 1) : go("final")); }
+function restart() { wipeTo(() => { G.got = [0, 0, 0, 0, 0]; go("play", 0); }); }
+
+function tulip(x, y, s, col, tilt = 0, alpha = 1) { g.save(); g.globalAlpha = alpha; shuttle(x, y, PI / 2 + tilt, s, "#27A566", col); g.restore(); }
+function label(s, x, y, size, col = "#fff", font = FT, alpha = 1) {
+  g.save(); g.globalAlpha = alpha; g.font = `bold ${size}px ${font}`; g.textAlign = "center"; g.textBaseline = "middle";
+  const wd = g.measureText(s).width; if (wd > 960) { g.translate(x, y); g.scale(960 / wd, 960 / wd); g.translate(-x, -y); } // длинная надпись ужимается по ширине
+  g.lineJoin = "round"; g.strokeStyle = NAVY; g.lineWidth = size * 0.21; g.strokeText(s, x, y + size * 0.07); g.strokeText(s, x, y);
+  g.fillStyle = col; g.fillText(s, x, y); g.restore();
+}
+function button(s, x, y, w, h) {
+  const k = 1 + 0.03 * Math.sin(T * 5);
+  g.save(); g.translate(x, y); g.scale(k, k);
+  rrect(-w / 2, -h / 2 + 10, w, h, h / 2, NAVY, 0); rrect(-w / 2, -h / 2, w, h, h / 2, YEL, 7);
+  g.font = `bold ${Math.round(h * 0.48)}px ${FT}`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = NAVY; g.fillText(s, 0, 4);
+  g.restore();
+}
+function counter(n, of) { label(`${n} / ${of}`, 540, 420, 84, "#fff", FT, 0.85); }
+
+// ------------------------------- раунд 1: подача ----------------------------
+const RELU = 41 / 30, FLY = 0.6, HITU = 35 / 30;
+const R_SERVE = {
+  hint: [{ s: "Подай точно в солнце!", size: 72, key: 1, col: YEL }, { s: "Коснись, когда солнце в кольце", size: 52 }],
+  wish: [{ s: "Пусть каждое утро", size: 74 }, { s: "начинается с", size: 74 }, { s: "ИДЕАЛЬНОЙ ПОДАЧИ", size: 92, key: 1, col: YEL }, { s: "— легко и точно в цель!", size: 66 }],
+  init() { this.state = "aim"; this.tap0 = null; this.ph = 0; this.spd = 1.9; this.tol = 140; this.sunStop = null; this.end = [810, 780]; },
+  sunY() { return this.sunStop != null ? this.sunStop : 945 + 305 * Math.sin(this.ph); },
+  ua(tt) {
+    if (this.tap0 == null || tt < this.tap0) return null;
+    const ua = 1.05 + (tt - this.tap0);
+    if (this.state === "missed" || (this.state === "fly" && !this.willHit)) return Math.min(ua, 2.4);
+    if (tt < this.tHit) return ua;
+    const uh = RELU + FLY, fast = (2.5 - uh) / 2, d = tt - this.tHit;      // после попадания быстрее переходим к радости
+    return d < fast ? uh + d * 2 : 2.5 + (d - fast);
+  },
+  hero(tt) {
+    const ua = this.ua(tt), o = serveHero(ua == null ? 0.5 : ua);
+    if (ua == null) { o.breath = 2.5 * Math.sin(tt * 2.4); o.hip = [5 * Math.sin(tt * 1.3), 0]; o.lean = 0.015 * Math.sin(tt * 2.4); }
+    o.blink = blinkAt(tt);
+    return o;
+  },
+  tap() {
+    if (this.state !== "aim") return;
+    this.tap0 = T; this.state = "fly"; this.tRel = T + (RELU - 1.05); this.tHit = this.tRel + FLY; this.rel = false;
+    const y = 945 + 305 * Math.sin(this.ph + this.spd * (this.tHit - T));   // где будет солнце, когда волан долетит
+    this.willHit = Math.abs(y - 780) < this.tol; this.end = [810, this.willHit ? y : 780];
+    SFX.pop(480, 0.6);
+  },
+  update(dt) {
+    if (this.sunStop == null) this.ph += dt * this.spd;
+    if (this.state === "fly") {
+      if (!this.rel && T >= this.tRel) { this.rel = true; SFX.pok(); }
+      if (T >= this.tHit) {
+        if (this.willHit) { this.state = "won"; this.sunStop = this.sunY(); SFX.ding(91); win(); }
+        else this.state = "missed";
+      }
+    } else if (this.state === "missed" && T > this.tHit + 0.9) { miss(); this.tol += 35; this.spd *= 0.85; this.state = "aim"; this.tap0 = null; this.end = [810, 780]; }
+  },
+  draw(u) {
+    vgrad("#FFE7A8", "#FFC2A6");
+    const sx = 810, sy = this.sunY(), won = this.state === "won";
+    const pop = 1 + (won ? 0.22 * pulse(T, this.tHit, 0.35) : 0) + 0.03 * Math.sin(T * 4);
+    g.save(); g.translate(sx, sy); g.scale(pop, pop); g.rotate(T * 0.5);
+    for (let i = 0; i < 12; i++) { g.rotate(PI / 6); const rr = 222 + (i % 2) * 22 + 8 * Math.sin(T * 4 + i); limb([[178, 0], [rr, 0]], 16, YEL, 8); }
+    g.rotate(-T * 0.5);
+    circ(0, 0, 150, YEL, 6); circ(0, 0, 104, "#FFB627", 5); circ(0, 0, 60, CORAL, 5); circ(0, 0, 22, "#fff", 4);
+    g.restore();
+    cloud(230 + 30 * Math.sin(T * 0.5), 690 + 10 * Math.sin(T * 1.1), 0.9, "#fff", 4);
+    g.beginPath(); g.moveTo(-50, 1640); g.quadraticCurveTo(300, 1330, 700, 1580); g.quadraticCurveTo(900, 1440, 1150, 1550); g.lineTo(1150, H); g.lineTo(-50, H); g.closePath(); g.fillStyle = "#7BD88F"; g.fill(); outline(5);
+    g.beginPath(); g.moveTo(-50, 1720); g.quadraticCurveTo(540, 1580, 1150, 1730); g.lineTo(1150, H); g.lineTo(-50, H); g.closePath(); g.fillStyle = GREEN; g.fill(); outline(5);
+    for (let i = 0; i < 9; i++) { const r = rng(i + 77), x = 60 + i * 120 + r() * 40, y = 1790 + r() * 100; flower(x + 5 * Math.sin(T * 2 + i), y, 20 + r() * 8, [PINK, "#fff", LILAC, CORAL][i % 4], back(pr(u, 0.2 + i * 0.12, 0.7 + i * 0.12)), 0.35 * Math.sin(T * 2 + i)); }
+    const start = pose(serveHero(RELU)).RHw, ctrl = [500, 470];
+    if (this.state === "aim") { // кольцо-прицел и пунктир полета
+      g.save(); g.globalAlpha = 0.75;
+      for (let k = 1; k < 16; k++) { const b = bez(start, ctrl, [810, 780], k / 16); circ(b[0], b[1], 7, "#fff", 0); }
+      g.setLineDash([26, 20]); g.lineDashOffset = -T * 60; g.beginPath(); g.arc(810, 780, 172 + 6 * Math.sin(T * 6), 0, 7); g.strokeStyle = "#fff"; g.lineWidth = 12; g.lineCap = "round"; g.stroke();
+      g.restore();
+    }
+    const P = drawHero(tt => this.hero(tt), T);
+    if (this.state === "aim" || T < this.tRel) shuttle(P.H2w[0] + 6, P.H2w[1] + 34, PI / 2, 1.0);
+    else if (won) {
+      shuttle(sx + 26, sy - 20, 0.6, 0.9 * pop);
+      burst(sx, sy, pr(T, this.tHit, this.tHit + 0.5), 300, "#fff", 12);
+      for (let i = 0; i < 8; i++) { const a = i * PI / 4 + 0.4, d = 250 + 120 * eo(pr(T, this.tHit, this.tHit + 0.8)); sparkle(sx + d * Math.cos(a), sy + d * Math.sin(a), 34 * pulse(T, this.tHit + i * 0.03, 1.1)); }
+    } else {
+      const p = (T - this.tRel) / FLY, q = bez(start, ctrl, this.end, p);
+      for (let k = 1; k < 9; k++) { const pk = p - k * 0.035; if (pk > 0) { const b = bez(start, ctrl, this.end, pk); circ(b[0], b[1], 10 - k, "#fff", 0); } }
+      shuttle(q[0], q[1], bezAng(start, ctrl, this.end, p), 1.0);
+    }
+  },
+};
+
+// ------------------------------- раунд 2: смэш ------------------------------
+const R_SMASH = {
+  hint: [{ s: "Вложи всю силу!", size: 80, key: 1, col: YEL }, { s: "Коснись, когда бегунок в зелёной зоне", size: 46 }],
+  wish: [{ s: "Выбивайте любые", size: 76 }, { s: "трудности с корта", size: 76 }, { s: "МОЩНЫМ СМЭШЕМ!", size: 98, key: 1, col: YEL }],
+  init() { this.a0 = null; this.ph = 0; this.zone = 0.26; this.strong = false; this.power = 0; },
+  ua(tt) { return this.a0 == null || tt < this.a0 ? null : 0.1 + (tt - this.a0); },
+  hero(tt) {
+    const ua = this.ua(tt); let o;
+    if (ua == null) { o = smashHero(0.2); o.breath = 2.5 * Math.sin(tt * 2.4); o.hip = [4 * Math.sin(tt * 1.3), 6 + 6 * Math.sin(tt * 2.6)]; }
+    else { o = smashHero(this.strong ? ua : Math.min(ua, 2.1)); if (!this.strong && ua > 1.3) o.mood = "smile"; }
+    o.blink = blinkAt(tt);
+    return o;
+  },
+  pos() { return 0.5 - 0.5 * Math.cos(this.ph); },
+  tap() { if (this.a0 != null) return; this.power = this.pos(); this.strong = this.power >= 1 - this.zone; this.a0 = T; this.hit = false; SFX.pop(450, 0.6); },
+  update(dt) {
+    if (this.a0 == null) { this.ph += dt * 4.2; return; }
+    const ua = this.ua(T);
+    if (!this.hit && ua >= HITU) {
+      this.hit = true; SFX.pok(this.strong ? 1.6 : 0.6);
+      if (this.strong) { [0.1, 0.2, 0.3].forEach((d, i) => SFX.pop(300 + i * 90)); setTimeout(() => SFX.ding(88), 450); }
+    }
+    if (this.strong && ua >= HITU + 0.8) win();
+    if (!this.strong && ua > 2.5) { miss("Слабовато! Ещё разок!"); this.zone = Math.min(0.6, this.zone + 0.1); this.a0 = null; }
+  },
+  draw(u) {
+    const ua = this.ua(T), act = ua != null, uu = act ? ua : 0, strong = act && this.strong;
+    const shake = strong ? pulse(uu, HITU, 0.35) * 16 : 0;
+    g.save(); g.translate(shake * Math.sin(T * 90), shake * Math.cos(T * 70));
+    vgrad("#4B34B8", "#9A7BFF"); g.save(); g.globalAlpha = strong ? pr(uu, 1.5, 2.6) : 0; vgrad("#6C4BFF", "#FF9EC4"); g.restore();
+    for (let i = 0; i < 26; i++) { const r = rng(i + 300), x = r() * W, y = 520 + r() * 1000; sparkle(x, y, (7 + r() * 12) * (0.6 + 0.4 * Math.sin(T * 3 + i))); }
+    floor(1640, "#2EC4B6", "#8FF0E3"); netSide(690, 1640, 340, (act ? 14 * pulse(uu, HITU + 0.1, 0.5) : 0) + 3 * Math.sin(T * 2));
+    const HP = pose(smashHero(HITU)).RHw, inS = [1010, 700], inC = [800, 360], dir = [0.6, 0.8], spd = 2300;
+    if (act && uu < HITU) { const p = pr(uu, 0.15, HITU), q = bez(inS, inC, HP, p); shuttle(q[0], q[1], bezAng(inS, inC, HP, p), 1.0); }
+    else if (strong) {
+      const d = (uu - HITU) * spd, x = HP[0] + dir[0] * d, y = HP[1] + dir[1] * d;
+      g.save(); g.globalAlpha = 0.8 * (1 - pr(uu, HITU + 0.3, HITU + 0.7)); g.lineCap = "round";
+      for (const off of [-26, 0, 26]) { g.strokeStyle = off ? "#fff" : YEL; g.lineWidth = off ? 8 : 14; g.beginPath(); g.moveTo(HP[0] - dir[1] * off, HP[1] + dir[0] * off); g.lineTo(x - dir[1] * off - dir[0] * 60, y + dir[0] * off - dir[1] * 60); g.stroke(); }
+      g.restore();
+      if (x < 1300) shuttle(x, y, Math.atan2(dir[1], dir[0]), 1.1);
+    } else if (act) { // слабый удар: волан вяло падает у сетки
+      const a = HP, c = [HP[0] + 230, HP[1] - 40], b = [610, 1612], p = pr(uu, HITU, HITU + 0.8);
+      const q = bez(a, c, b, p); shuttle(q[0], q[1], p < 1 ? bezAng(a, c, b, p) : PI / 2 - 0.5, 1.0);
+    }
+    drawHero(tt => this.hero(tt), T);
+    if (act) { burst(HP[0], HP[1], pr(uu, HITU, HITU + 0.4), strong ? 190 : 90, YEL, 12); if (strong && pulse(uu, HITU, 0.3) > 0) star(HP[0], HP[1], 120 * pulse(uu, HITU, 0.3), 9, 0.55, "#fff", T * 3, 5); }
+    TROUBLES.forEach((c, i) => {
+      const cx = HP[0] + dir[0] * c.d, cy = HP[1] + dir[1] * c.d;
+      const fl = strong ? uu - (HITU + (c.d - 60) / spd) : -1, ap = back(pr(u, 0.1 + i * 0.12, 0.5 + i * 0.12));
+      let x = cx + 8 * Math.sin(T * 1.7 + i), y = cy + 14 * Math.sin(T * 2.4 + i * 2), rot = 0.05 * Math.sin(T * 3 + i), sc = ap;
+      if (fl > 0) { x += fl * (900 + i * 120); y += -700 * fl + 1500 * fl * fl; rot = fl * (7 + i); sc = Math.max(0, 1 - fl * 0.8); }
+      if (sc > 0.02 && x < 1500) {
+        g.save(); g.translate(x, y); g.rotate(rot); g.scale(sc * (1 + 0.03 * Math.sin(T * 5 + i)), sc * (1 - 0.03 * Math.sin(T * 5 + i)));
+        cloud(0, 0, 0.98, "#7D839E");
+        g.font = `bold 36px ${FT}`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = "#fff"; g.fillText(c.s, 0, 6);
+        g.restore();
+      }
+      burst(cx, cy, pr(fl, 0, 0.45), 170, "#fff", 9);
+      if (fl > 0.25) { const b = back(pr(fl, 0.25, 0.7)); if (i === 1) heart(cx, cy + 10 * Math.sin(T * 3), 1.5 * b, PINK, 0.12 * Math.sin(T * 2)); else flower(cx, cy + 10 * Math.sin(T * 3 + i), 46 * b, i ? YEL : "#fff", b, T * 0.6); }
+    });
+    g.restore();
+    if (G.winT == null) { // шкала силы
+      const x0 = 140, w = 800, y = 1800, p = act ? this.power : this.pos(), zw = w * this.zone;
+      label("СИЛА УДАРА", 540, y - 62, 44);
+      rrect(x0 - 8, y - 30, w + 16, 60, 30, "#fff", 7);
+      g.save(); g.beginPath(); g.roundRect(x0 - 8, y - 30, w + 16, 60, 30); g.clip();
+      g.fillStyle = "#FFD9E3"; g.fillRect(x0 - 8, y - 30, w + 16, 60); g.fillStyle = GREEN; g.fillRect(x0 + w - zw, y - 30, zw + 8, 60);
+      g.restore();
+      g.beginPath(); g.roundRect(x0 - 8, y - 30, w + 16, 60, 30); outline(7);
+      circ(x0 + w * p, y, 40, act && !this.strong ? RED : YEL, 7); circ(x0 + w * p, y, 13, "#fff", 4);
+    }
+  },
+};
+
+// ------------------------------- раунд 3: мягкая подставка ------------------
+const NETX = 850;
+const R_SOFT = {
+  hint: [{ s: "Поймай 3 острых угла!", size: 76, key: 1, col: YEL }, { s: "Веди пальцем влево и вправо", size: 52 }],
+  wish: [{ s: "Пусть все острые углы", size: 74 }, { s: "в жизни сглаживаются", size: 74 }, { s: "МЯГКОЙ ПОДСТАВКОЙ!", size: 88, key: 1, col: YEL }],
+  init() { this.x = 300; this.vel = 0; this.catches = []; this.spikes = []; this.puffs = []; this.next = T + 1.0; this.missed = 0; this.spd = 480; this.winAt = null; },
+  hero(tt) {
+    let push = 0; for (const c of this.catches) { const d = tt - c.t; if (d >= 0) push += (1 - Math.exp(-d * 30)) * Math.exp(-d * 5) * Math.cos(d * 9) * 1.3; }
+    const cel = G.winT != null ? sm(tt, G.winT + 0.1, G.winT + 0.6) : 0, st = Math.sin(this.x * 0.05), G0 = 1640;
+    return Object.assign({}, HERO, {
+      x: this.x, y: G0, ground: G0, s: 1.8, dress: VIO, hair: "#2B2B3A", style: "bun", rc: PINK, shoe: MINT, tie: PINK,
+      a1: lerp(-0.1 - 0.24 * push, 0.95, cel), a2: lerp(-0.8 - 0.22 * push, 0.35 + 0.1 * Math.sin(tt * 3), cel), rk: lerp(-1.1 + 0.26 * push, -0.35 + 0.1 * Math.sin(tt * 3), cel),
+      b1: lerp(2.15 - 0.2 * push, -0.5 + 0.25 * Math.sin(tt * 5), cel), b2: lerp(1.5 + 0.15 * Math.sin(tt * 2), -0.95 + 0.3 * Math.sin(tt * 5 + 0.6), cel),
+      lean: 0.05 + 0.07 * push * (1 - cel) + 0.02 * Math.sin(tt * 2.2) + cl(this.vel * 0.00012, -0.12, 0.12), head: -0.1 * (1 - cel) + 0.05 * push + 0.04 * Math.sin(tt * 1.7), look: [3, -4],
+      hip: [9 * push, (14 + 5 * Math.sin(tt * 3) + 5 * Math.abs(st)) * (1 - cel) + 4 * cel * Math.sin(tt * 5)],
+      f1: [-32 + 12 * st, 0], f2: [36 - 12 * st, 0], fa1: 0.12 * st, fa2: -0.12 * st, breath: 2.5 * Math.sin(tt * 2.4),
+      mood: cel > 0.3 ? "happy" : "smile", blink: blinkAt(tt),
+    });
+  },
+  RH() { return pose(this.hero(T)).RHw; },
+  drag(dx) { if (G.winT != null) return; const nx = cl(this.x + dx, 110, 500); this.vel = lerp(this.vel, (nx - this.x) * 60, 0.5); this.x = nx; },
+  update(dt) {
+    this.vel *= Math.pow(0.02, dt);
+    const RH = this.RH(), off = RH[0] - this.x;
+    if (this.catches.length < 3 && this.spikes.length < 2 && T > this.next) {
+      this.spikes.push({ x: cl(off + 110 + Math.random() * 390, 120, NETX - 80), y: 400, ph: Math.random() * 7 });
+      this.next = T + 1.3;
+    }
+    this.spikes = this.spikes.filter(s => {
+      const y0 = s.y; s.y += this.spd * dt;
+      if (this.catches.length < 3 && y0 < RH[1] + 10 && s.y >= RH[1] - 30 && Math.abs(s.x - RH[0]) < 92) {
+        const k = this.catches.length; this.catches.push({ t: T, k, from: [RH[0], RH[1]], land: [NETX + 52 + k * 62, 1330 - (k % 2) * 95] });
+        SFX.pok(0.7); setTimeout(() => SFX.ding(86 + k * 3), 900);
+        if (k === 2) this.winAt = T + 1.3;
+        return false;
+      }
+      if (s.y > 1640) { this.puffs.push({ x: s.x, t: T }); if (++this.missed % 3 === 0) this.spd *= 0.85; SFX.pop(260, 0.4); return false; }
+      return true;
+    });
+    if (this.winAt != null && T >= this.winAt) win();
+  },
+  draw(u) {
+    vgrad("#C9F7EA", "#8FE6D0");
+    for (let i = 0; i < 5; i++) cloud(120 + i * 250 - (T * 10) % 250, 640 + (i % 2) * 150 + 8 * Math.sin(T * 1.2 + i), 0.55, "rgba(255,255,255,.7)", 0);
+    let sway = 0; this.catches.forEach(c => sway += pulse(T, c.t + 0.3, 0.5));
+    floor(1640, "#FF8FB0", "#FFC4D6"); netSide(NETX, 1640, 430, 3 * Math.sin(T * 2) + 8 * sway);
+    const cols = [PINK, YEL, LILAC], fly = [];
+    this.catches.forEach(c => {
+      const tt = c.t, RH = c.from, land = c.land, col = cols[c.k], k = c.k;
+      const p = pr(T, tt, tt + 0.95), e = eio(p), q = bez(RH, [(RH[0] + land[0]) / 2, RH[1] - 300], land, e), m = eo(pr(T, tt, tt + 0.35));
+      const grow = eo(pr(T, tt + 0.9, tt + 1.25)), sw = 8 * Math.sin(T * 2.2 + k);
+      if (grow > 0) {
+        const gy = 1640;
+        g.beginPath(); g.moveTo(land[0], gy); g.quadraticCurveTo(land[0] - sw, (gy + land[1]) / 2, land[0] + sw, lerp(gy, land[1], grow));
+        g.lineCap = "round"; g.strokeStyle = NAVY; g.lineWidth = 17; g.stroke(); g.strokeStyle = "#27A566"; g.lineWidth = 10; g.stroke();
+        if (grow > 0.6) { const lp = pr(grow, 0.6, 1); ell(land[0] + 30 * lp, gy - 80, 32 * lp, 13 * lp, "#3CCB8E", 4.5, -0.5 + 0.1 * Math.sin(T * 2 + k)); ell(land[0] - 28 * lp, gy - 140, 30 * lp, 12 * lp, "#3CCB8E", 4.5, 0.5 - 0.1 * Math.sin(T * 2 + k)); }
+      }
+      const draw = () => {
+        if (p < 1) star(q[0], q[1], lerp(60, 44, m), 8, lerp(0.42, 1, m), m > 0.5 ? col : RED, T * 9 * (1 - m) + 0.3);
+        else flower(land[0] + sw, land[1], 44, col, back(pr(T, tt + 0.95, tt + 1.4)), 0.3 * Math.sin(T * 1.5 + k));
+        burst(RH[0], RH[1], pr(T, tt, tt + 0.4), 120, "#fff", 8);
+      };
+      if (p < 1) fly.push(draw); else draw();
+    });
+    for (const s of this.spikes) ell(s.x, 1650, 46 * (0.4 + 0.6 * pr(s.y, 400, 1640)), 12, "rgba(34,27,75,.22)", 0);
+    drawHero(tt => this.hero(tt), T);
+    fly.forEach(f => f());
+    for (const s of this.spikes) {
+      for (let j = 1; j < 5; j++) star(s.x, s.y - j * 26, 50 - j * 8, 8, 0.42, "rgba(255,77,94,.25)", T * 9 + s.ph, 0);
+      star(s.x, s.y, 60, 8, 0.42, RED, T * 9 + s.ph);
+    }
+    this.puffs = this.puffs.filter(p => T - p.t < 0.5);
+    for (const p of this.puffs) burst(p.x, 1630, pr(T, p.t, p.t + 0.45), 90, "#fff", 8);
+    if (G.winT != null) for (let i = 0; i < 3; i++) { const p = ((T * 0.5 + i / 3) % 1); heart(NETX + 40 + i * 70, 1180 - p * 380, 0.7 * Math.sin(p * PI), "#fff", 0.2 * Math.sin(T * 3 + i), 4); }
+    else counter(this.catches.length, 3);
+  },
+};
+
+// ------------------------------- раунд 4: микст -----------------------------
+const R_MIXED = {
+  hint: [{ s: "Прикрой заднюю линию!", size: 72, key: 1, col: YEL }, { s: "Веди партнёра пальцем, отбей 3 волана", size: 46 }],
+  wish: [{ s: "Желаем надежного партнера,", size: 66 }, { s: "который всегда прикроет", size: 66 }, { s: "ЗАДНЮЮ ЛИНИЮ!", size: 104, key: 1, col: YEL }],
+  init() { this.hx = 410; this.px = 410; this.hits = []; this.hearts = []; this.sh = null; this.next = T + 1.0; this.n = 0; this.i = 0; this.tol = 125; this.winAt = null; },
+  drag(dx) { if (G.winT == null) this.hx = cl(this.hx + dx, 130, 730); },
+  update(dt) {
+    const sh = this.sh;
+    if (!sh && this.n < 3 && T > this.next) {
+      let tx = 540; for (let k = 0; k < 12; k++) { tx = 280 + Math.random() * 560; if (Math.abs(tx - (this.hx + 130)) > 190) break; }
+      this.sh = { t0: T, tArr: T + 1.4, T: [tx, 1420], s0: [540 + (this.i % 2 ? 190 : -190), 250], out: [540 + (this.i % 2 ? -120 : 150), -160], state: "in" }; this.i++;
+    } else if (sh) {
+      if (sh.state === "in") {
+        if (!sh.dec && T >= sh.tArr - 0.16) { sh.dec = true; sh.hit = Math.abs(this.hx + 130 - sh.T[0]) < this.tol; if (sh.hit) this.hits.push(sh.tArr); }
+        if (sh.hit) this.hx = lerp(this.hx, sh.T[0] - 130, 1 - Math.pow(0.0001, dt));   // доводим ракетку точно под волан
+        if (T >= sh.tArr) {
+          sh.tEnd = T;
+          if (sh.hit) { sh.state = "out"; SFX.pok(); SFX.pop(900, 0.5); this.hearts.push({ t: T, T: sh.T }); if (++this.n === 3) this.winAt = T + 0.7; }
+          else { sh.state = "lost"; SFX.pop(240, 0.5); this.tol = Math.min(190, this.tol + 12); }
+        }
+      } else if (T > sh.tEnd + 0.95) { this.sh = null; this.next = T + 0.25; }
+    }
+    if (this.winAt != null && T >= this.winAt) win();
+  },
+  draw(u) {
+    g.fillStyle = "#1E9E79"; g.fillRect(0, 0, W, H);
+    g.fillStyle = GREEN; g.fillRect(140, -50, 800, 1770);
+    g.fillStyle = `rgba(255,210,63,${0.35 + 0.2 * Math.sin(T * 5)})`; g.fillRect(140, 1400, 800, 320);
+    g.strokeStyle = "#fff"; g.lineWidth = 12; g.lineJoin = "miter";
+    g.strokeRect(140, -50, 800, 1770); g.strokeRect(200, -50, 680, 1770);
+    g.beginPath(); g.moveTo(140, 880); g.lineTo(940, 880); g.moveTo(140, 1400); g.lineTo(940, 1400); g.moveTo(540, 880); g.lineTo(540, 1720); g.moveTo(140, 520); g.lineTo(940, 520); g.moveTo(540, 520); g.lineTo(540, -50); g.stroke();
+    g.fillStyle = "rgba(34,27,75,.25)"; g.fillRect(110, 712, 860, 16);
+    rrect(100, 688, 880, 24, 8, "#fff", 5);
+    g.strokeStyle = "rgba(34,27,75,.4)"; g.lineWidth = 2; for (let x = 120; x < 980; x += 22) { g.beginPath(); g.moveTo(x, 690); g.lineTo(x, 710); g.stroke(); }
+    circ(100, 700, 18, YEL); circ(980, 700, 18, YEL);
+    const sh = this.sh;
+    if (sh && sh.state === "in") { // куда упадет волан
+      const p = pr(T, sh.t0, sh.tArr);
+      g.save(); g.globalAlpha = 0.9; g.setLineDash([22, 16]); g.lineDashOffset = -T * 50; g.beginPath(); g.ellipse(sh.T[0], sh.T[1], lerp(150, 62, p), lerp(84, 36, p), 0, 0, 7); g.strokeStyle = "#fff"; g.lineWidth = 10; g.stroke(); g.restore();
+    }
+    topPerson(540 + 34 * Math.sin(T * 1.6), 1110 + 8 * Math.sin(T * 3.2), { kind: "f", col: PINK, hair: "#6B3A2A", skin: "#F8CFAE", tie: YEL, rk: -PI / 2 - 0.3 + 0.2 * Math.sin(T * 2), rc: VIO,
+      rot: 0.07 * Math.sin(T * 1.6 + 0.6), lag: -30 * Math.cos(T * 1.6), step: T * 3.2, wave: Math.sin(T * 2.4) });
+    const swq = this.hits.reduce((s, h) => s + sm(T, h - 0.16, h + 0.14) - sm(T, h + 0.25, h + 0.7), 0);
+    const vx = this.hx - this.px; this.px = lerp(this.px, this.hx, 0.25);
+    topPerson(this.hx, 1770 + 5 * Math.sin(T * 5), { kind: "m", col: VIO, hair: "#2B2B3A", skin: "#E8AE86", cap: MINT, rk: -PI / 2 + 0.9 - 1.8 * swq, rc: YEL,
+      rot: cl(vx * 0.004, -0.2, 0.2), step: this.hx * 0.035, sq: 0.05 * Math.sin(swq * PI), wave: Math.sin(T * 4) });
+    if (sh) {
+      let q, ang, hgt = 0, a = 1;
+      if (sh.state === "in") { const p = pr(T, sh.t0, sh.tArr); q = [lerp(sh.s0[0], sh.T[0], p), lerp(sh.s0[1], sh.T[1], p)]; ang = Math.atan2(sh.T[1] - sh.s0[1], sh.T[0] - sh.s0[0]); hgt = Math.sin(p * PI); }
+      else if (sh.state === "out") { const p = pr(T, sh.tEnd, sh.tEnd + 0.95); q = [lerp(sh.T[0], sh.out[0], p), lerp(sh.T[1], sh.out[1], p)]; ang = Math.atan2(sh.out[1] - sh.T[1], sh.out[0] - sh.T[0]); hgt = Math.sin(p * PI * 0.8); }
+      else { q = sh.T; ang = 2.2; a = 1 - pr(T, sh.tEnd + 0.4, sh.tEnd + 0.9); burst(q[0], q[1], pr(T, sh.tEnd, sh.tEnd + 0.4), 90, "#fff", 8); }
+      g.save(); g.globalAlpha = a;
+      ell(q[0] + 50 * hgt, q[1] + 70 * hgt, 34, 16, "rgba(34,27,75,.22)", 0);
+      shuttle(q[0], q[1], ang, 0.95 + 0.55 * hgt, PINK);
+      g.restore();
+    }
+    this.hearts = this.hearts.filter(h => T - h.t < 1.2);
+    for (const h of this.hearts) {
+      burst(h.T[0], h.T[1], pr(T, h.t, h.t + 0.35), 110, "#fff", 8);
+      const p = pr(T, h.t + 0.05, h.t + 1.1); if (p > 0 && p < 1) heart(lerp(h.T[0], 540, eo(p) * 0.8), lerp(h.T[1] - 60, 1250, eo(p)), 1.1 * Math.sin(p * PI), PINK, 0.3 * Math.sin(T * 5));
+    }
+    if (G.winT == null) counter(this.n, 3);
+  },
+};
+
+// ------------------------------- раунд 5: не в аут --------------------------
+const R_IN = {
+  hint: [{ s: "Только не в аут!", size: 84, key: 1, col: YEL }, { s: "Веди пальцем — посади волан в корт", size: 48 }],
+  wish: [{ s: "Никогда не попадайте", size: 76 }, { s: "в АУТ", size: 130, key: 1, col: YEL }, { s: "и всегда будьте в плюсе!", size: 72 }],
+  init() { this.wind = 1; this.start(); },
+  start() { this.L = [880, 1570]; this.f0 = T + 0.7; this.dur = 3.6; this.state = "fall"; this.endT = null; },
+  drag(dx, dy) { if (this.state === "fall") { this.L[0] = cl(this.L[0] + dx, 90, 1000); this.L[1] = cl(this.L[1] + dy, 960, 1820); } },
+  update(dt) {
+    if (this.state === "fall") {
+      const p = pr(T, this.f0, this.f0 + this.dur);
+      if (p > 0) { this.L[0] = cl(this.L[0] + (70 + 55 * Math.sin(T * 2.3)) * this.wind * dt, 90, 1000); this.L[1] = cl(this.L[1] + (50 + 40 * Math.cos(T * 1.7)) * this.wind * dt, 960, 1820); }
+      if (p >= 1) {
+        this.endT = T; SFX.pok();
+        if (this.L[0] < 765 && this.L[1] < 1385) { this.state = "in"; SFX.ding(93); win(); } else { this.state = "out"; SFX.miss(); }
+      }
+    } else if (this.state === "out" && T > this.endT + 1.4) { G.toast = "Ещё разок!"; G.toastT = T; this.wind *= 0.7; this.start(); }
+  },
+  draw(u) {
+    g.fillStyle = "#1E9E79"; g.fillRect(0, 0, W, H);
+    g.fillStyle = GREEN; g.fillRect(-20, -20, 800, 1420);
+    g.strokeStyle = "#fff"; g.lineWidth = 26; g.lineJoin = "miter"; g.strokeRect(-60, -60, 840, 1460);
+    g.lineWidth = 12; g.beginPath(); g.moveTo(-20, 1150); g.lineTo(780, 1150); g.stroke();
+    const L = this.L, land = this.endT;
+    g.save(); g.font = `bold 190px ${FT}`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = "rgba(255,255,255,.3)"; g.fillText("АУТ", 540, 1640);
+    if (this.state === "in") { const st = eo(pr(T, land + 0.25, land + 0.6)); if (st > 0) limb([[300, 1690], [lerp(300, 790, st), lerp(1690, 1585, st)]], 22, RED, 10); }
+    g.restore();
+    if (this.state === "fall") {
+      for (let i = 0; i < 7; i++) { const r = rng(i + 40), x = (r() * 1300 + T * 260 * this.wind) % 1300 - 110, y = 980 + r() * 800 + (x * 0.4); g.save(); g.globalAlpha = 0.45; limb([[x, y], [x + 70, y + 28]], 8, "#fff", 0); g.restore(); } // ветер
+      const e = ei(pr(T, this.f0, this.f0 + this.dur));
+      ell(L[0], L[1], 50 * (0.4 + 0.6 * e), 24 * (0.4 + 0.6 * e), `rgba(34,27,75,${0.18 + 0.25 * e})`, 0);
+      g.save(); g.globalAlpha = 0.8; g.setLineDash([18, 14]); g.lineDashOffset = -T * 50; g.beginPath(); g.ellipse(L[0], L[1], 78, 40, 0, 0, 7); g.strokeStyle = "#fff"; g.lineWidth = 8; g.stroke(); g.restore();
+      topShuttle(lerp(L[0] - 150, L[0], e), lerp(L[1] - 700, L[1], e), lerp(4.2, 1.3, e));
+    } else {
+      const sq = 1 + 0.25 * pulse(T, land, 0.25);
+      ell(L[0] - 30, L[1] + 16, 70, 18, "rgba(34,27,75,.25)", 0);
+      shuttle(L[0], L[1], 2.2 - 0.25 * pulse(T, land, 0.3), 1.5 * sq);
+      burst(L[0], L[1], pr(T, land, land + 0.45), 220, "#fff", 12);
+      if (this.state === "in") {
+        for (let r = 0; r < 2; r++) { const rp = pr(T, land + r * 0.15, land + 0.7 + r * 0.15); if (rp > 0 && rp < 1) { g.beginPath(); g.ellipse(L[0], L[1], 260 * eo(rp), 130 * eo(rp), 0, 0, 7); g.strokeStyle = `rgba(255,255,255,${1 - rp})`; g.lineWidth = 10; g.stroke(); } }
+        const cp = back(pr(T, land + 0.12, land + 0.5));
+        g.save(); g.translate(290, 990); g.scale(cp, cp); g.rotate(-0.1 + 0.05 * Math.sin(T * 5));
+        circ(0, 0, 105, "#fff", 7); limb([[-48, 2], [-12, 40], [52, -36]], 26, GREEN, 12);
+        g.restore();
+        for (let i = 0; i < 12; i++) {
+          const r = rng(i + 900), x = 90 + r() * 900, t0 = land + 0.25 + r() * 0.9, sp = 420 + r() * 260, y = 1950 - ((T - t0) * sp) % 2150, s = 0.7 + r() * 0.9;
+          if (T > t0) plus(x + 30 * Math.sin(T * 3 + i), y, s, i % 3 ? YEL : "#fff", 0.3 * Math.sin(T * 2 + i));
+        }
+      } else label("АУТ!", cl(L[0], 200, 880), L[1] - 150, 120 * (1 + 0.08 * Math.sin(T * 12)), RED);
+    }
+  },
+};
+
+const ROUNDS = [R_SERVE, R_SMASH, R_SOFT, R_MIXED, R_IN];
+
+// ------------------------------- экраны и рамка -----------------------------
+function drawTitle(u) {
+  sceneIntro(u);
+  label("5 ударов — 5 цветов в букет", 540, 1590, 54, "#fff", FC, pr(u, 1.9, 2.3));
+  if (u > 2.1) button("ИГРАТЬ", 540, 1740, 520, 130);
+}
+function drawFinal(u) {
+  sceneFinal(u);
+  if (u > 2.2) button("Сыграть ещё раз", 540, 1836, 640, 104);
+}
+function drawHud(u) {
+  const R = ROUNDS[G.ri], w = G.winT != null ? T - G.winT : -1;
+  g.fillStyle = "rgba(34,27,75,.22)"; g.beginPath(); g.roundRect(150, 22, 780, 132, 66); g.fill();
+  const flying = w >= 0 && w < 2.4;
+  for (let i = 0; i < 5; i++) {
+    const [x, y] = slotPos(i), on = G.got[i] && !(i === G.ri && flying);
+    tulip(x, y + 30, 0.72, on ? COLS[i] : "#fff", 0.05 * Math.sin(T * 3 + i) * (on ? 1 : 0), on ? 1 : 0.35);
+  }
+  if (w < 0) titles(R.hint, u, 0.3, 170);
+  else {
+    titles(R.wish, w, 0.15, 170);
+    if (flying) { // новый тюльпан выскакивает в центре и улетает в букет
+      const a = back(pr(w, 0.5, 0.9)), f = eio(pr(w, 1.7, 2.4)), [sx, sy] = slotPos(G.ri);
+      if (a > 0) {
+        const x = lerp(540, sx, f), y = lerp(1010, sy + 30, f) - 260 * Math.sin(f * PI), s = lerp(2.6 * a, 0.72, f);
+        if (f <= 0) { g.save(); g.translate(x, y - 60); g.rotate(T * 0.8); for (let i = 0; i < 10; i++) { g.rotate(PI / 5); limb([[170 * a, 0], [215 * a + 10 * Math.sin(T * 6 + i), 0]], 14, "#fff", 0); } g.restore(); }
+        tulip(x, y, s, COLS[G.ri], 0.08 * Math.sin(T * 5) * (1 - f));
+      }
+    } else if (w >= 2.4) burst(slotPos(G.ri)[0], slotPos(G.ri)[1] - 10, pr(w, 2.4, 2.8), 80, "#fff", 8);
+    if (w > 1.5) label("Коснись, чтобы продолжить", 540, 1868, 44, "#fff", FC, 0.6 + 0.4 * Math.sin(T * 5));
+  }
+  const tp = T - G.toastT;
+  if (tp >= 0 && tp < 1.15) { const s = back(pr(tp, 0, 0.25)); g.save(); g.translate(540, 1010); g.scale(s, s); g.rotate(-0.05); label(G.toast, 0, 0, 96, "#fff", FT, 1 - pr(tp, 0.9, 1.15)); g.restore(); }
+}
+const MUTE = [1004, 88, 46];
+function drawMute() {
+  const [x, y, r] = MUTE;
+  circ(x, y, r, "rgba(255,255,255,.9)", 5);
+  g.fillStyle = NAVY; g.beginPath(); g.moveTo(x - 22, y - 9); g.lineTo(x - 10, y - 9); g.lineTo(x + 4, y - 22); g.lineTo(x + 4, y + 22); g.lineTo(x - 10, y + 9); g.lineTo(x - 22, y + 9); g.closePath(); g.fill();
+  g.strokeStyle = NAVY; g.lineWidth = 5; g.lineCap = "round";
+  if (muted) { g.beginPath(); g.moveTo(x + 12, y - 10); g.lineTo(x + 28, y + 10); g.moveTo(x + 28, y - 10); g.lineTo(x + 12, y + 10); g.stroke(); }
+  else { g.beginPath(); g.arc(x + 4, y, 14, -0.9, 0.9); g.stroke(); g.beginPath(); g.arc(x + 4, y, 25, -0.8, 0.8); g.stroke(); }
+}
+function draw() {
+  g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.setLineDash([]);
+  const u = T - G.t0;
+  if (G.mode === "title") drawTitle(u);
+  else if (G.mode === "final") drawFinal(u);
+  else { ROUNDS[G.ri].draw(u); drawHud(u); }
+  if (G.wipe) { // шторка-перебивка, как в мультике
+    const p = pr(T, G.wipe.t0, G.wipe.t0 + 0.64), x = lerp(-3000, 1900, eio(p)), c = WIPE[G.wipe.k];
+    g.save(); g.translate(W / 2, H / 2); g.rotate(-0.2); g.translate(-W / 2, -H / 2);
+    g.fillStyle = c[1]; g.fillRect(x - 140, -600, 2600 + 280, H + 1200);
+    g.fillStyle = c[0]; g.fillRect(x, -600, 2600, H + 1200);
+    g.restore();
+  }
+  drawMute();
+}
+const WIPE = [[YEL, "#fff"], [VIO, YEL], [MINT, "#fff"], [GREEN, YEL], [PINK, "#fff"], [YEL, PINK]];
+
+const keys = {};
+function update(dt) {
+  if (G.wipe) {
+    const p = (T - G.wipe.t0) / 0.64;
+    if (!G.wipe.done && p >= 0.5) { G.wipe.done = true; G.wipe.fn(); }
+    if (p >= 1) G.wipe = null;
+  }
+  if (G.mode !== "play") return;
+  const R = ROUNDS[G.ri];
+  const kx = (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0), ky = (keys.ArrowDown ? 1 : 0) - (keys.ArrowUp ? 1 : 0);
+  if ((kx || ky) && R.drag) R.drag(kx * 760 * dt, ky * 760 * dt);
+  R.update(dt);
+  if (G.winT != null && T - G.winT > 5.5 && !G.wipe) next();
+}
+
+// ------------------------------- управление ---------------------------------
+function tap(x, y) {
+  audioOn();
+  if (Math.hypot(x - MUTE[0], y - MUTE[1]) < MUTE[2] + 14) { setMuted(!muted); return; }
+  if (G.wipe) return;
+  const u = T - G.t0;
+  if (G.mode === "title") { if (u > 0.6) wipeTo(() => go("play", 0)); }
+  else if (G.mode === "final") { if (u > 2.2) restart(); }
+  else if (G.winT != null) { if (T - G.winT > 1.5) next(); }
+  else if (ROUNDS[G.ri].tap) ROUNDS[G.ri].tap(x, y);
+}
+let ptr = null;
+const toCanvas = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height]; };
+cv.addEventListener("pointerdown", e => { e.preventDefault(); const p = toCanvas(e); ptr = { id: e.pointerId, x: p[0], y: p[1] }; try { cv.setPointerCapture(e.pointerId); } catch (err) {} tap(p[0], p[1]); });
+cv.addEventListener("pointermove", e => {
+  if (!ptr || ptr.id !== e.pointerId) return;
+  const p = toCanvas(e), dx = p[0] - ptr.x, dy = p[1] - ptr.y; ptr.x = p[0]; ptr.y = p[1];
+  if (G.mode === "play" && !G.wipe && ROUNDS[G.ri].drag) ROUNDS[G.ri].drag(dx, dy);
+});
+const drop = e => { if (ptr && ptr.id === e.pointerId) ptr = null; };
+cv.addEventListener("pointerup", drop); cv.addEventListener("pointercancel", drop);
+addEventListener("keydown", e => {
+  if (e.key === " " || e.key === "Enter") { e.preventDefault(); if (!e.repeat) tap(540, 1200); }
+  else if (e.key.startsWith("Arrow")) { e.preventDefault(); keys[e.key] = true; }
+  else if (e.key === "m" || e.key === "ь") setMuted(!muted);
+});
+addEventListener("keyup", e => { keys[e.key] = false; });
+
+// ------------------------------- запуск -------------------------------------
+let lastNow = null;
+function frameLoop(now) {
+  const dt = lastNow == null ? 0 : Math.min(0.05, (now - lastNow) / 1000); lastNow = now;
+  T += dt; update(dt); draw();
+  requestAnimationFrame(frameLoop);
+}
+function boot(saved) { // после обновления страницы возвращаемся к началу того же раунда
+  if (saved && Array.isArray(saved.got) && saved.got.length === 5) {
+    G.got = saved.got.map(v => v ? 1 : 0);
+    if (saved.mode === "final") go("final"); else if (saved.mode === "play" && saved.ri >= 0 && saved.ri < ROUNDS.length) go("play", saved.ri | 0);
+  }
+  requestAnimationFrame(frameLoop);
+}
+const hot = window.claude && window.claude.hot;
+if (hot && hot.snapshot) hot.snapshot(() => ({ mode: G.mode, ri: G.ri, got: G.got }));
+if (hot && hot.ready) hot.ready(boot); else boot(hot && hot.data);
+</script>
+</body>
+</html>
