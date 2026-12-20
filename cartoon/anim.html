@@ -626,6 +626,13 @@ function sceneFinal(u) {
   for (let i = 0; i < 9; i++) { const r = rng(i + 50), x = 70 + r() * 940, y = 620 + r() * 1150; sparkle(x, y, 30 * pulse((u + r() * 2) % 1.5, 0, 0.9)); }
   for (let i = 0; i < 6; i++) { const p = ((u * 0.33 + i / 6) % 1), x = 110 + i * 172; heart(x + 30 * Math.sin(u * 2 + i), 1850 - p * 1300, 0.9 * Math.sin(p * PI), i % 2 ? "#fff" : YEL, 0.3 * Math.sin(u * 3 + i), 4); }
   titles([{ s: "С 8 Марта,", size: 168, key: 1, col: YEL }, { s: "наши чемпионки!", size: 108, key: 1 }], u, 0.45, 150);
+  const ap = pr(u, 1.2, 2.2); // адрес зала: еле заметной строкой под заголовком на всю ширину
+  if (ap > 0) {
+    g.save(); g.font = `bold 100px ${FT}`; g.textAlign = "center"; g.textBaseline = "alphabetic";
+    const s = "КОСМОНАВТОВ 28", k = 960 / g.measureText(s).width;
+    g.translate(540, 580); g.scale(k, k); g.fillStyle = `rgba(255,255,255,${0.22 * ap})`; g.fillText(s, 0, 0);
+    g.restore();
+  }
 }
 
 const SCENES = [sceneIntro, sceneServe, sceneSmash, sceneSoft, sceneMixed, sceneIn, sceneFinal];
